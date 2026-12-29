@@ -78,7 +78,12 @@ function side(c, state) {
   const rank = c.curatedRank?.current;
   return {
     name: t.displayName || 'TBD',
-    logo: https(t.logo || t.flag?.href),
+    short: t.shortDisplayName || t.shortName || t.displayName || 'TBD',
+    abbr: t.abbreviation || '',
+    logo: https(t.logo || t.flag?.href), flag: !t.logo && !!t.flag,
+    colors: [t.color, t.alternateColor].filter(c => /^[0-9a-f]{6}$/i.test(c || '')),
+    form: /^[WDL]{2,6}$/.test(c.form || '') ? c.form : '',
+    poss: state === 'in' ? num(c.statistics?.find(s => s.name === 'possessionPct')?.displayValue) : null,
     record: c.records?.[0]?.summary || null,
     rank: rank > 0 && rank < 99 ? rank : null,
     score: state === 'pre' ? null : num(c.score),
@@ -100,6 +105,16 @@ function common(e, c, src) {
   };
 }
 
+// Betting odds as chances, with the bookmaker's margin removed: [first side, draw, second side].
+function chances(o, homeFirst) {
+  const price = s => { for (const k of ['current', 'close', 'open']) { const v = Number(String(o?.moneyline?.[s]?.[k]?.odds || '').replace('EVEN', '100')); if (v) return v; } return null; };
+  const p = v => (v == null ? 0 : v > 0 ? 100 / (v + 100) : -v / (100 - v));
+  const h = p(price('home')), a = p(price('away')), d = p(num(o?.drawOdds?.moneyLine));
+  if (!h || !a) return null;
+  const sum = h + a + d;
+  return (homeFirst ? [h, d, a] : [a, d, h]).map(x => Math.round((x / sum) * 100));
+}
+
 function parseMatch(e, src) {
   const c = e.competitions?.[0];
   if (!c || (c.competitors || []).length < 2) return [];
@@ -117,6 +132,8 @@ function parseMatch(e, src) {
     title: sides.map(s => s.name).join(soccer ? ' v ' : ' at '),
     note: soccer ? stage.join(', ') : c.notes?.find(n => n.headline)?.headline || '',
     spread: num(c.odds?.[0]?.spread),
+    chance: base.state === 'pre' ? chances(c.odds?.[0], soccer) : null,
+    goals: soccer ? (c.details || []).filter(d => d.scoringPlay && !d.shootout).map(d => ({ at: d.clock?.displayValue || '', who: d.athletesInvolved?.[0]?.shortName || d.athletesInvolved?.[0]?.displayName || '', side: d.team?.id === home.id ? 0 : 1, kind: d.ownGoal ? 'own goal' : d.penaltyKick ? 'pen' : '' })) : [],
   }];
 }
 
@@ -155,6 +172,7 @@ function parseUfc(e, src) {
   return [{
     ...base, id: `ufc:${e.id}`, state: live ? 'in' : done ? 'post' : 'pre', detail: live ? 'Card under way' : '',
     league: 'UFC', leagueKey: 'ufc', title: e.name, note: '', mainCard: Date.parse(main.date),
+    sides: (main.competitors || []).map(x => ({ ...side(x, 'pre') })).sort((a, b) => (e.name.indexOf(a.name.split(' ').at(-1)) - e.name.indexOf(b.name.split(' ').at(-1)))),
     fights: cs.map(c => ({ at: Date.parse(c.date), weight: c.type?.abbreviation || '', names: (c.competitors || []).map(x => x.athlete?.displayName || 'TBD').join(' v '), state: c.status?.type?.state })).reverse(),
   }];
 }
@@ -162,14 +180,14 @@ function parseUfc(e, src) {
 // Neither of the two readers below reports play as it happens, so a game counts
 // as under way for its usual length after the start time.
 const presumed = (start, over, hours, now) => (over || now > start + hours * HOUR ? 'post' : now >= start ? 'in' : 'pre');
-const plain = (name, logo, record) => ({ name, logo: https(logo), record: record || null, rank: null, score: null, sets: null });
+const plain = (name, logo, record, abbr = '', short = name) => ({ name, short, abbr, colors: [], form: '', logo: https(logo), record: record || null, rank: null, score: null, sets: null });
 
 function parseEuroleague(json, src, now) {
   const rec = {};
   for (const g of json.data || []) if (g.played) for (const [us, them] of [[g.local, g.road], [g.road, g.local]]) (rec[us.club.code] ??= [0, 0])[us.score > them.score ? 0 : 1]++;
   return (json.data || []).map(g => {
     const start = Date.parse(g.utcDate), state = presumed(start, g.played, 2.25, now);
-    const sides = [g.road, g.local].map(t => plain(t.club.name, t.club.images?.crest, rec[t.club.code]?.join('-')));
+    const sides = [g.road, g.local].map(t => plain(t.club.name, t.club.images?.crest, rec[t.club.code]?.join('-'), t.club.tvCode, t.club.abbreviatedName || t.club.name));
     return {
       id: `euroleague:${g.identifier}`, sport: src.sport, src: src.path, start, tba: g.confirmedHour === false, state, off: OFF.test((g.gameStatus || '').toUpperCase()),
       detail: 'In progress', period: 0, clock: 0, channels: [], venue: g.venue?.name || '', link: null, sides, league: src.league, leagueKey: 'euroleague', presumed: true,

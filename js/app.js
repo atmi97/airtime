@@ -1,5 +1,6 @@
 import { SPORTS, SOURCES, DAY, daysOf, load, inWindow, current } from './sources.js';
 import { WORTH, MUST } from './rating.js';
+import { loadChannels, worldwide, find, says, flag } from './channels.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,13 +15,13 @@ const preview = Number.isFinite(at);
 const now = () => (preview ? at : Date.now());
 
 const LOCAL = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-const state = { level: 'all', sport: '', live: false, q: '', channel: '', tz: LOCAL, ...store.get('prefs', {}), q: '' };
+const state = { level: 'all', sport: '', live: false, q: '', channel: '', tz: LOCAL, pins: ['GB', 'MENA', 'CA', 'FR', 'ES', 'DE', 'IT', 'PT', 'TR', 'AU'], ...store.get('prefs', {}), q: '', channel: '' };
 const buckets = new Map(); // "path|day" -> events
 const fetched = new Map(); // same key -> when it last loaded
 const failed = new Set();
 const toggled = new Map(); // league key -> open?, once the visitor has touched it
 const nextUp = {};
-let loadedAt = 0, busy = true;
+let loadedAt = 0, busy = true, channelsReady = '';
 
 const safeTz = tz => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return tz; } catch { return LOCAL; } };
 state.tz = safeTz(state.tz);
@@ -52,7 +53,7 @@ async function refresh(full) {
   busy = false;
   if (jobs.length && failed.size < jobs.length) loadedAt = Date.now();
   render();
-  if (!preview) store.set('cache', { t: loadedAt, b: [...buckets].map(([k, v]) => [k, v.filter(e => inWindow(e, now())), fetched.get(k)]) });
+  if (!preview) store.set('cache2', { t: loadedAt, b: [...buckets].map(([k, v]) => [k, v.filter(e => inWindow(e, now())), fetched.get(k)]) });
   if (full) findNext();
 }
 
@@ -76,77 +77,136 @@ const matches = (e, skipSport) =>
   (skipSport || !state.sport || e.sport === state.sport) &&
   (state.level === 'all' || e.rating >= (state.level === 'must' ? MUST : WORTH)) &&
   (!state.live || e.state === 'in') &&
-  (!state.channel || e.channels.some(c => c.name === state.channel)) &&
-  (!state.q || `${e.title} ${e.league} ${e.note} ${(e.fights || []).map(f => f.names).join(' ')}`.toLowerCase().includes(state.q.toLowerCase()));
+  (!state.channel || find(worldwide(e), state.channel).length) &&
+  (!state.q || `${e.title} ${(e.sides || []).map(s => s.short + ' ' + s.abbr).join(' ')} ${e.league} ${e.note} ${(e.fights || []).map(f => f.names).join(' ')}`.toLowerCase().includes(state.q.toLowerCase()));
 
 /* ---------- view ---------- */
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-
-function lanes(evs) {
-  const start = Math.floor(now() / 18e5) * 18e5, N = 48;
-  const rows = SPORTS.map(s => {
-    const mine = evs.filter(e => e.sport === s.id && matches(e, true));
-    const bins = Array.from({ length: N }, () => [0, 0]);
-    for (const e of mine) {
-      const i = Math.max(0, Math.min(N - 1, Math.floor((e.start - start) / 18e5)));
-      bins[i][0]++; if (e.rating >= WORTH) bins[i][1]++;
-    }
-    return { s, mine, bins };
-  });
-  const peak = Math.max(4, ...rows.flatMap(r => r.bins.map(b => b[0])));
-  const h = n => (n ? Math.max(16, Math.sqrt(n / peak) * 100) : 0);
-  const ticks = [];
-  for (let i = 0; i < N; i++) {
-    const t = start + i * 18e5;
-    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: state.tz, hour: '2-digit', hourCycle: 'h23' }).format(t));
-    if (hour % 3 === 0 && fmt(t, { minute: 'numeric' }).padStart(2, '0') === '00' && i > 2 && i < N - 2)
-      ticks.push(`<span class="${hour % 6 ? 'minor' : ''}" style="left:${(i / N) * 100}%">${esc(hour === 0 ? fmt(t, { weekday: 'short' }) : fmt(t, { hour: 'numeric' }))}</span>`);
-  }
-  const html = rows.map(({ s, mine, bins }) => {
-    const live = mine.filter(e => e.state === 'in').length;
-    const next = nextUp[s.id];
-    const strip = mine.length
-      ? bins.map(([n, w], i) => (n ? `<i style="left:${(i / N) * 100}%;height:${h(n)}%" title="${esc(`${clock(start + i * 18e5)}: ${plural(n, 'event')}${w ? `, ${w} worth watching` : ''}`)}">${w ? `<b style="height:${Math.max(30, (w / n) * 100)}%"></b>` : ''}</i>` : '')).join('')
-      : `<em>${busy ? 'Loading' : evs.some(e => e.sport === s.id) ? 'Nothing matches your filters' : next ? `Next: ${esc(next.title)}, ${esc(fmt(next.start, { month: 'short', day: 'numeric' }))}` : s.id === 'tennis' ? 'No major tournament on' : 'Nothing scheduled'}</em>`;
-    return `<button class="lane" data-sport="${s.id}" data-focus="lane-${s.id}" aria-pressed="${state.sport === s.id}">
-      <span class="lane-name">${s.name}</span><span class="lane-n">${mine.length || ''}${live ? `<span class="dot" title="${live} live"></span>` : ''}</span><span class="strip">${strip}</span></button>`;
-  }).join('');
-  return `<div class="axis" aria-hidden="true"><div><span class="nowtick" style="left:0">Now</span>${ticks.join('')}</div></div>${html}`;
-}
-
-const crest = s => (s.logo ? `<img src="${esc(s.logo)}" alt="" width="22" height="22" loading="lazy">` : '<span class="nologo"></span>');
-const chans = e => {
-  const wide = e.channels.filter(c => !c.local), local = e.channels.filter(c => c.local);
-  const where = `https://www.google.com/search?q=${encodeURIComponent(`where to watch ${e.sport === 'f1' ? `${e.league} ${e.title}` : e.title}`)}`;
-  const list = [...wide, ...local].map(c => `<span class="ch${c.local ? ' local' : ''}"${c.local ? ' title="Local market broadcast"' : ''}>${esc(c.name)}</span>`).join('');
-  return `${list || '<span class="nochan">No US channel listed</span>'}<a class="find" href="${esc(where)}" target="_blank" rel="noopener" aria-label="Find where to watch ${esc(e.title)} in your country">Find</a>`;
+const ICON = {
+  soccer: '<circle cx="12" cy="12" r="9"/><path d="m12 7.5 4.3 3.1-1.6 5H9.300l-1.6-5zM12 3v4.500M20.6 9.500l-4.3 1.100M17.5 19l-2.8-3.400M6.5 19l2.8-3.400M3.4 9.500l4.3 1.1"/>',
+  football: '<path d="M4 20C2.5 11 11 2.5 20 4c1.5 9-7 17.5-16 16zM8.5 15.500l7-7M10 11l3 3M12.5 8.500l3 3"/>',
+  basketball: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.600c3.6 3.6 3.6 9.2 0 12.800M18.4 5.600c-3.6 3.6-3.6 9.2 0 12.8"/>',
+  volleyball: '<circle cx="12" cy="12" r="9"/><path d="M12 12c0-4 1.5-7 4.5-7.800M12 12c3.5 2 6.8 2 9 .200M12 12c-3.5 2-5.3 4.8-4.7 7.900M8.5 3.700c-1 3.8 0 6.3 3.5 8.300M20 16.500c-3.3 1.3-6 .200-8-4.500M3 12.500c2.7 2.8 5.5 2.5 9-.500"/>',
+  tennis: '<circle cx="12" cy="12" r="9"/><path d="M5.5 5.800c4 3.4 4 9 0 12.400M18.5 5.800c-4 3.4-4 9 0 12.4"/>',
+  f1: '<path d="M5 21V4M5 5h14v9H5M9.7 5v9M14.3 5v9M5 9.500h14"/>',
+  ufc: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM8.5 9.5 12 13l3.5-3.500M12 13v3.5"/>',
 };
+const icon = id => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>`;
+
+/* Team colours: readable on dark, and the two sides never look alike. */
+const rgb = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+const lum = h => { const [r, g, b] = rgb(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
+const gap = (a, b) => Math.hypot(...rgb(a).map((v, i) => v - rgb(b)[i]));
+const POOL = ['b3261e', '1f5fbf', '1d7a4c', 'c46a11', '6b3fa0', '0f7c86', 'a12a5e', '4a5a78'];
+const hashed = n => POOL[[...n].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7) % POOL.length];
+const usable = c => lum(c) < 0.86 && lum(c) > 0.05;
+function hues(e) {
+  if (!e.sides) return e.sport === 'f1' ? ['c8102e', '30343f'] : ['4a5a78', '30343f'];
+  const [a, b] = e.sides.map(s => [...s.colors.filter(usable), hashed(s.name)]);
+  const second = [...b, ...POOL].find(c => gap(c, a[0]) > 95);
+  return [a[0], second];
+}
+const paint = e => { const [a, b] = hues(e); return `--a:#${a};--b:#${b};--at:${lum(a) > 0.62 ? '#10141d' : '#fff'};--bt:${lum(b) > 0.62 ? '#10141d' : '#fff'}`; };
+
+const crest = (s, cls = '') => (s.logo ? `<span class="crest ${cls}${s.flag ? ' flagged' : ''}"><img src="${esc(s.logo)}" alt="" loading="lazy"><b>${esc((s.abbr || s.short).slice(0, 3).toUpperCase())}</b></span>` : `<span class="crest none ${cls}"><b>${esc((s.abbr || s.short).slice(0, 3).toUpperCase())}</b></span>`);
+const form = s => (s.form ? `<span class="form" role="img" aria-label="Recent form ${esc(s.form.split('').join(' '))}">${[...s.form].map(c => `<i class="${c}">${c}</i>`).join('')}</span>` : '');
+const score = (e, i) => { const s = e.sides[i]; return s.score != null ? s.score : s.sets?.length ? s.sets.join(' ') : ''; };
+const scored = e => e.sides && e.sides.some((s, i) => score(e, i) !== '');
+const lead = e => { const [a, b] = e.sides || []; return a?.score == null || a.score === b.score ? -1 : a.score > b.score ? 0 : 1; };
 
 function when(e) {
-  if (e.state === 'in') return `<strong class="live"><span class="dot"></span>Live</strong><small>${esc(e.detail)}</small>`;
-  if (e.tba) return `<strong>TBA</strong><small>${esc(dayWord(e.start))}</small>`;
+  if (e.state === 'in') return { big: 'Live', small: e.detail, live: true };
+  if (e.tba) return { big: 'TBA', small: dayWord(e.start) };
   const mins = Math.round((e.start - now()) / 6e4);
-  return `<strong>${esc(clock(e.start))}</strong><small>${mins <= 0 ? 'Starting' : mins < 60 ? `in ${mins} min` : esc(dayWord(e.start))}</small>`;
+  return { big: clock(e.start), small: mins <= 0 ? 'Starting' : mins < 60 ? `in ${mins} min` : dayWord(e.start) };
+}
+const whenHtml = e => { const w = when(e); return `<span class="when${w.live ? ' live' : ''}">${w.live ? '<span class="dot"></span>' : ''}<strong>${esc(w.big)}</strong> <small>${esc(w.small)}</small></span>`; };
+const badge = e => (e.rating >= WORTH ? `<span class="badge${e.rating >= MUST ? ' must' : ''}">${e.rating >= MUST ? 'Must-see' : 'Worth watching'}</span>` : '');
+
+function odds(e, labels) {
+  if (!e.chance) return '';
+  const [a, d, b] = e.chance, [x, y] = e.sides;
+  return `<div class="odds" role="img" aria-label="Chance to win from betting odds: ${esc(x.short)} ${a}%${d ? `, draw ${d}%` : ''}, ${esc(y.short)} ${b}%"><div><i style="width:${a}%"></i>${d ? `<i class="d" style="width:${d}%"></i>` : ''}<i style="width:${b}%"></i></div>${labels ? `<p><span>${a}%</span><span>${d ? `Draw ${d}%` : 'Chance to win'}</span><span>${b}%</span></p>` : ''}</div>`;
 }
 
-function who(e) {
-  if (!e.sides) return `<p class="solo">${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${esc(e.title)}</a>` : esc(e.title)}</p>`;
-  const lead = e.sides[0].score != null && e.sides[0].score !== e.sides[1].score ? (e.sides[0].score > e.sides[1].score ? 0 : 1) : -1;
-  return e.sides.map((s, i) => `<p class="team${lead === 1 - i ? ' behind' : ''}">${crest(s)}<span>${s.rank ? `<sup>${s.rank}</sup>` : ''}${esc(s.name)}</span>${s.record && e.state === 'pre' ? `<small>${esc(s.record)}</small>` : ''}${s.score != null ? `<b>${s.score}</b>` : s.sets?.length ? `<b>${s.sets.join(' ')}</b>` : ''}</p>`).join('');
+/* The channels worth showing on a card: the game's own listing, then pinned countries. */
+function shortlist(e, n) {
+  const all = worldwide(e), hit = state.channel ? find(all, state.channel) : [];
+  const rank = p => (hit.includes(p) ? -2 : p.exact ? -1 : state.pins.includes(p.code) ? state.pins.indexOf(p.code) : 50 + (p.code === 'WORLD' ? -20 : 0));
+  return { all, top: [...all].sort((a, b) => rank(a) - rank(b)).slice(0, n) };
+}
+const chip = p => { const own = state.channel && p.ch.find(c => says(c, state.channel)); return `<span class="ch" title="${esc(`${p.name}: ${p.ch.join(', ')}`)}"><span class="cc" aria-hidden="true">${p.code.length > 2 && p.code !== 'WORLD' ? p.code : flag(p.code)}</span><span class="sr">${esc(p.name)}: </span>${esc(own || p.ch[0])}</span>`; };
+function chans(e, n, where) {
+  const { all, top } = shortlist(e, n), rest = all.length - top.length;
+  return `<div class="chans">${top.map(chip).join('') || '<span class="nochan">No channels listed</span>'}<button class="more" data-open="${esc(e.id)}" data-focus="${where}-${esc(e.id)}" aria-label="All channels and details for ${esc(e.title)}">${rest > 0 ? `+${rest} ${all.length > 20 ? 'countries' : 'more'}` : 'Details'}</button></div>`;
+}
+const chanCount = e => new Set(worldwide(e).flatMap(p => p.ch)).size;
+
+function hero(evs) {
+  const pool = evs.filter(e => matches(e)).sort((a, b) => b.rating + (b.state === 'in' ? 12 : 0) - a.rating - (a.state === 'in' ? 12 : 0) || a.start - b.start);
+  const n = {}, best = [];
+  for (const e of pool) { if (best.length === 5) break; if (state.sport || (n[e.sport] = (n[e.sport] || 0) + 1) <= 2) best.push(e); }
+  if (!best.length || state.q) return '';
+  const e = best[0], S = e.sides, w = when(e), places = worldwide(e).length;
+  const middle = scored(e) ? `<p class="score"><b>${score(e, 0)}</b><i></i><b>${score(e, 1)}</b></p><p class="clock">${whenHtml(e)}</p>` : `<p class="kick">${esc(w.big)}</p><p class="clock">${esc(w.small)}</p>`;
+  const feature = `<article class="feature${S ? '' : ' solo'}" style="${paint(e)}">
+    <p class="tag">${icon(e.sport)}<span>${esc(e.league)}${e.note && e.note !== e.league ? `, ${esc(e.note)}` : ''}</span>${badge(e)}</p>
+    ${S ? `<div class="versus"><div>${crest(S[0], 'xl')}<h2>${esc(S[0].short)}</h2>${form(S[0]) || `<small>${esc(S[0].record || '')}</small>`}</div><div class="mid">${middle}</div><div>${crest(S[1], 'xl')}<h2>${esc(S[1].short)}</h2>${form(S[1]) || `<small>${esc(S[1].record || '')}</small>`}</div></div>` : `<div class="versus one"><h2>${esc(e.title)}</h2>${middle}</div>`}
+    ${odds(e, true)}
+    <div class="foot"><p>${esc([e.why.join(', '), e.venue].filter(Boolean).join('. '))}</p>${chans(e, 6, 'hero')}${places > 1 ? `<p class="reach">${plural(chanCount(e), 'channel')} across ${places + ' countries and regions'}</p>` : ''}</div>
+  </article>`;
+  const side = best.slice(1).map(x => `<button class="next" style="${paint(x)}" data-open="${esc(x.id)}" data-focus="next-${esc(x.id)}">
+    <span class="next-top">${whenHtml(x)}<span>${esc(x.league)}</span></span>
+    ${x.sides ? x.sides.map((s, i) => `<span class="line">${crest(s)}<span>${esc(s.short)}</span><b>${score(x, i)}</b></span>`).join('') : `<span class="line big">${icon(x.sport)}<span>${esc(x.title)}</span></span>`}</button>`).join('');
+  return feature + (side ? `<div class="nexts">${side}</div>` : '');
+}
+
+function tabs(evs) {
+  const count = id => evs.filter(e => (!id || e.sport === id) && matches(e, true));
+  const tab = (id, name) => {
+    const mine = count(id), live = mine.filter(e => e.state === 'in').length, next = nextUp[id];
+    const none = busy ? '' : next ? fmt(next.start, { month: 'short', day: 'numeric' }) : 'None';
+    return `<button data-sport="${id}" data-focus="tab-${id}" aria-pressed="${state.sport === id}"${mine.length ? '' : ` class="idle" title="${esc(next ? `Next: ${next.title}` : 'Nothing in the next 24 hours')}"`}>${id ? icon(id) : ''}<span>${name}</span><b>${mine.length || none}</b>${live ? `<span class="dot" title="${live} live"></span>` : ''}</button>`;
+  };
+  return tab('', 'All') + SPORTS.map(s => tab(s.id, s.name)).join('');
+}
+
+/* TV guide: the best games laid out on a 24-hour track. */
+const HOURS = { soccer: 2, football: 3.4, basketball: 2.4, volleyball: 2, tennis: 2.5, f1: 2, ufc: 5 };
+const PX = 124;
+function guide(evs) {
+  const t0 = Math.floor((now() - 36e5) / 36e5) * 36e5, span = 26, W = span * PX;
+  const x = t => ((t - t0) / 36e5) * PX;
+  const lanes = SPORTS.map(s => {
+    const mine = evs.filter(e => e.sport === s.id && matches(e) && !e.tba).sort((a, b) => b.rating + b.tier / 10 - a.rating - a.tier / 10);
+    if (!mine.length) return '';
+    const max = state.sport ? 8 : 3, rows = []; let hidden = 0;
+    for (const e of mine) {
+      const l = Math.max(0, x(e.start)), r = Math.max(l + 200, x(e.start + HOURS[e.sport] * 36e5)) - 5;
+      let row = rows.find(v => v.every(o => r < o.l || l > o.r));
+      if (!row) { if (rows.length >= max) { hidden++; continue; } rows.push(row = []); }
+      row.push({ e, l, r: r + 5 });
+    }
+    return `<div class="lane"><div class="lane-name">${icon(s.id)}<span><b>${s.name}</b>${hidden ? `<small>${hidden} more below</small>` : ''}</span></div><div class="rows">${rows.map(v => `<div class="row">${v.sort((p, q) => p.l - q.l).map(({ e, l, r }) => `<button class="block${e.rating >= WORTH ? ' pick' : ''}" style="left:${l.toFixed(0)}px;width:${(r - l - 5).toFixed(0)}px;${paint(e)}" data-open="${esc(e.id)}" data-focus="g-${esc(e.id)}">
+      ${e.sides ? `<span class="pair">${crest(e.sides[0])}${crest(e.sides[1])}</span><span class="bt"><b>${esc(e.sides[0].short)}${scored(e) && e.sides[0].score != null ? ` ${score(e, 0)}` : ''}</b><b>${esc(e.sides[1].short)}${scored(e) && e.sides[1].score != null ? ` ${score(e, 1)}` : ''}</b></span>` : `<span class="bt"><b>${esc(e.title)}</b><b>${esc(e.league)}</b></span>`}<span class="bw${e.state === 'in' ? ' live' : ''}">${e.state === 'in' ? '<span class="dot"></span>' : ''}${esc(e.state === 'in' ? e.detail.replace('In progress', 'Live') : clock(e.start))}</span></button>`).join('')}</div>`).join('')}</div></div>`;
+  }).join('');
+  if (!lanes) return '';
+  const ticks = Array.from({ length: span }, (_, i) => { const t = t0 + i * 36e5, day = i && dayKey(t) !== dayKey(t - 36e5); return `<span style="left:${i * PX}px"${day ? ' class="day"' : ''}>${day ? `${esc(fmt(t, { weekday: 'long' }))} ` : ''}${esc(fmt(t, { hour: 'numeric' }))}</span>`; }).join('');
+  return `<div class="track" style="--w:${W}px;--h:${PX}px"><div class="hours"><div class="lane-name"></div><div class="ticks">${ticks}</div></div>${lanes}<div class="now" style="left:calc(var(--lane) + ${x(now()).toFixed(0)}px)"><span>Now</span></div></div>`;
 }
 
 function card(e) {
-  const label = e.rating >= MUST ? 'Must-see' : 'Worth watching';
-  return `<li class="ev${e.rating >= WORTH ? ' pick' : ''}">
-    <div class="when">${when(e)}</div>
-    <div class="who">${who(e)}</div>
-    <div class="info">${e.rating >= WORTH ? `<p class="why"><b class="${e.rating >= MUST ? 'must' : ''}">${label}</b>${e.why.length ? ` ${esc(e.why.join(', '))}` : ''}</p>` : ''}
-      ${e.note && !e.why.some(w => w.toLowerCase() === e.note.toLowerCase()) ? `<p>${esc(e.note)}</p>` : ''}${e.mainCard && e.mainCard !== e.start ? `<p>Main card ${esc(clock(e.mainCard))}</p>` : ''}${e.venue ? `<p class="venue">${esc(e.venue)}</p>` : ''}</div>
-    <div class="chans">${chans(e)}</div>
-    ${e.fights ? `<details class="fights" data-key="${esc(e.id)}"${toggled.get(e.id) ? ' open' : ''}><summary data-focus="${esc(e.id)}">All ${e.fights.length} fights</summary><ol>${e.fights.map(f => `<li><time>${esc(clock(f.at))}</time><span>${esc(f.names)}</span><small>${esc(f.weight)}</small></li>`).join('')}</ol></details>` : ''}
-  </li>`;
+  const S = e.sides, L = S ? lead(e) : -1;
+  return `<li class="card${e.rating >= WORTH ? ' pick' : ''}" style="${paint(e)}">
+    <p class="card-top">${whenHtml(e)}${badge(e)}</p>
+    ${S ? S.map((s, i) => `<div class="team t${i}${L === 1 - i ? ' behind' : ''}">${crest(s, 'md')}<div><h4>${s.rank ? `<sup>${s.rank}</sup>` : ''}${esc(s.name)}</h4>${form(s) || (s.record ? `<small>${esc(s.record)}</small>` : '')}</div><b>${score(e, i)}</b></div>`).join('') : `<h4 class="solo">${esc(e.title)}</h4>`}
+    ${odds(e, true)}
+    ${e.goals?.length ? `<p class="goals">${e.goals.slice(-4).map(g => `${esc(g.who)} ${esc(g.at)}${g.kind ? ` (${g.kind})` : ''}`).join(', ')}</p>` : ''}
+    <p class="meta">${esc([e.why.length && e.rating >= WORTH ? e.why.join(', ') : '', e.note && !e.why.some(w => w.toLowerCase() === e.note.toLowerCase()) ? e.note : '', e.venue].filter(Boolean).join('. '))}</p>
+    ${chans(e, 3, 'card')}</li>`;
 }
 
+const FIRST = 9;
 function sections(evs) {
   const shown = evs.filter(e => matches(e));
   if (!shown.length) {
@@ -160,28 +220,47 @@ function sections(evs) {
     if (!mine.length) return '';
     const groups = new Map();
     for (const e of mine) { if (!groups.has(e.league)) groups.set(e.league, []); groups.get(e.league).push(e); }
-    const score = g => Math.max(...g.map(e => e.tier));
-    const body = [...groups].sort((a, b) => score(b[1]) - score(a[1]) || a[0].localeCompare(b[0])).map(([name, g], i) => {
-      const key = `${s.id}/${name}`;
-      const best = g.filter(e => e.rating >= WORTH).length, live = g.filter(e => e.state === 'in').length;
-      const open = toggled.get(key) ?? (narrow || i === 0 || score(g) >= 20 || best > 0 || live > 0);
-      return `<details class="league" data-key="${esc(key)}"${open ? ' open' : ''}><summary data-focus="${esc(key)}"><h3>${esc(name)}</h3><span>${plural(g.length, 'event')}${live ? `, ${live} live` : ''}${best && state.level === 'all' ? `, ${best} worth watching` : ''}</span></summary><ul>${g.map(card).join('')}</ul></details>`;
+    const weight = g => Math.max(...g.map(e => e.tier));
+    const body = [...groups].sort((a, b) => weight(b[1]) - weight(a[1]) || a[0].localeCompare(b[0])).map(([name, g], i) => {
+      const key = `${s.id}/${name}`, best = g.filter(e => e.rating >= WORTH).length, live = g.filter(e => e.state === 'in').length;
+      const open = toggled.get(key) ?? (narrow || i === 0 || weight(g) >= 20 || best > 0);
+      // Long leagues start with their best games; the rest are one click away.
+      const all = toggled.get(key + '+') || g.length <= FIRST + 3;
+      const pick = all ? g : [...g].sort((a, b) => b.rating - a.rating).slice(0, FIRST).sort((a, b) => a.start - b.start);
+      return `<details class="league" data-key="${esc(key)}"${open ? ' open' : ''}><summary data-focus="${esc(key)}"><h3>${esc(name)}</h3><span>${plural(g.length, 'game')}${live ? `, ${live} live` : ''}${best && state.level === 'all' ? `, ${best} worth watching` : ''}</span></summary>${open ? `<ul>${pick.map(card).join('')}</ul>${all ? '' : `<button class="showall" data-all="${esc(key)}" data-focus="all-${esc(key)}">Show all ${g.length} games</button>`}` : ''}</details>`;
     }).join('');
-    return `<section id="${s.id}"><h2>${s.name}</h2><div>${body}</div></section>`;
+    return `<section id="${s.id}"><h2>${icon(s.id)}${s.name}</h2>${body}</section>`;
   }).join('');
 }
 
-function top(evs) {
-  if (state.sport || state.level !== 'all' || state.live || state.q || state.channel) return '';
-  // At most two per sport, so one busy league cannot fill the shortlist.
-  const n = {}, best = [];
-  for (const e of [...evs].sort((a, b) => b.rating - a.rating || a.start - b.start)) {
-    if (e.rating < WORTH || best.length === 4) break;
-    if ((n[e.sport] = (n[e.sport] || 0) + 1) <= 2) best.push(e);
-  }
-  if (!best.length) return '';
-  return `<h2>If you only watch a few</h2><ol>${best.sort((a, b) => a.start - b.start).map(e => `<li>
-    <div class="when">${when(e)}</div><p class="lg">${esc(e.sport === 'f1' || e.sport === 'tennis' ? e.league : e.league === 'UFC' ? 'UFC' : e.league)}</p><div class="who">${who(e)}</div><p class="why">${esc(e.why.join(', '))}</p><div class="chans">${chans(e)}</div></li>`).join('')}</ol>`;
+/* Details: everything about one game, with every country's channels. */
+let openId = null, chanQ = '';
+const dlg = $('#game');
+function detailHead(e) {
+  const S = e.sides, w = when(e);
+  return `<div class="feature small${S ? '' : ' solo'}" style="${paint(e)}"><p class="tag">${icon(e.sport)}<span>${esc(e.league)}${e.note ? `, ${esc(e.note)}` : ''}</span>${badge(e)}</p>
+    ${S ? `<div class="versus"><div>${crest(S[0], 'lg')}<h2>${esc(S[0].name)}</h2>${form(S[0])}</div><div class="mid">${scored(e) ? `<p class="score"><b>${score(e, 0)}</b><i></i><b>${score(e, 1)}</b></p><p class="clock">${whenHtml(e)}</p>` : `<p class="kick">${esc(w.big)}</p><p class="clock">${esc(w.small)}</p>`}</div><div>${crest(S[1], 'lg')}<h2>${esc(S[1].name)}</h2>${form(S[1])}</div></div>` : `<div class="versus one"><h2>${esc(e.title)}</h2><p class="kick">${esc(w.big)}</p><p class="clock">${esc(w.small)}</p></div>`}${odds(e, true)}</div>
+    <dl class="facts">${[['Starts', e.tba ? 'Time to be announced' : fmt(e.start, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })], ['Where', e.venue], ['Main card', e.mainCard && e.mainCard !== e.start ? clock(e.mainCard) : ''], ['Records', S && S.every(s => s.record) ? `${S[0].short} ${S[0].record}, ${S[1].short} ${S[1].record}` : ''], ['Possession', S && S.every(s => s.poss != null) ? `${S[0].short} ${Math.round(S[0].poss)}%, ${S[1].short} ${Math.round(S[1].poss)}%` : ''], ['Goals', (e.goals || []).map(g => `${g.who} ${g.at}${g.kind ? ` (${g.kind})` : ''}`).join(', ')], ['Why watch', e.rating >= WORTH ? e.why.join(', ') : '']].filter(x => x[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    ${e.fights ? `<details class="fights" data-key="${esc(e.id)}"${toggled.get(e.id) ? ' open' : ''}><summary>All ${e.fights.length} fights</summary><ol>${e.fights.map(f => `<li><time>${esc(clock(f.at))}</time><span>${esc(f.names)}</span><small>${esc(f.weight)}</small></li>`).join('')}</ol></details>` : ''}`;
+}
+function detailChannels(e) {
+  const all = worldwide(e), list = chanQ ? find(all, chanQ) : all;
+  const pinned = p => state.pins.includes(p.code);
+  const rows = l => `<ul class="places">${l.map(p => `<li><button class="pin" data-pin="${p.code}" data-focus="pin-${p.code}" aria-pressed="${pinned(p)}" aria-label="Show ${esc(p.name)} channels on every game" title="Show on every game"><svg viewBox="0 0 24 24"><path d="m12 3.5 2.7 5.5 6 .900-4.4 4.2 1.1 6-5.4-2.8-5.4 2.8 1.1-6L3.3 9.900l6-.900z"/></svg></button><span class="flag" aria-hidden="true">${flag(p.code)}</span><span class="pn">${esc(p.name)}${p.exact ? '<small>Listed for this game</small>' : ''}</span><span class="pc">${p.ch.map(c => `<span class="${chanQ && says(c, chanQ) ? 'hit' : ''}">${esc(c)}</span>`).join('')}</span></li>`).join('')}</ul>`;
+  const first = list.filter(p => p.exact || pinned(p)), rest = list.filter(p => !first.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
+  if (!all.length) return '<p class="empty">No channel lists cover this competition yet. Try the search link below.</p>';
+  if (!list.length) return `<p class="empty">No country or channel here matches “${esc(chanQ)}”.</p>`;
+  return (first.length ? `<h4>${first.every(p => p.exact && !pinned(p)) ? 'This game' : 'Your countries'}</h4>${rows(first)}` : '') + (rest.length ? `<h4>Everywhere else</h4>${rows(rest)}` : '');
+}
+function renderDetail() {
+  if (!openId) return;
+  const e = all().find(x => x.id === openId); if (!e) return;
+  put('#g-head', detailHead(e)); put('#g-chans', detailChannels(e));
+  const n = worldwide(e).length;
+  $('#g-count').textContent = n > 1 ? `${plural(chanCount(e), 'channel')} in ${n} countries and regions` : 'Channels';
+  $('#g-note').hidden = !worldwide(e).some(p => !p.exact);
+  $('#g-find').href = `https://www.google.com/search?q=${encodeURIComponent(`where to watch ${e.sport === 'f1' ? `${e.league} ${e.title}` : e.title} tv channel`)}`;
+  $('#g-espn').hidden = !e.link; if (e.link) $('#g-espn').href = e.link;
 }
 
 function put(sel, html) {
@@ -192,47 +271,65 @@ function put(sel, html) {
   if (f) el.querySelector(`[data-focus="${CSS.escape(f)}"]`)?.focus({ preventScroll: true });
 }
 
+let optionsFor = '';
 function render() {
   const evs = all();
   const live = evs.filter(e => e.state === 'in').length;
   $('#today').textContent = fmt(now(), { weekday: 'long', month: 'long', day: 'numeric' });
-  $('#sum').textContent = evs.length ? `${plural(evs.length, 'event')} in the next 24 hours, ${live ? `${live} live now` : 'none live right now'}` : busy ? 'Loading the schedule' : 'No events found';
+  $('#sum').textContent = evs.length ? `${plural(evs.length, 'game')} in the next 24 hours, ${live ? `${live} live now` : 'none live right now'}` : busy ? 'Loading the schedule' : 'No games found';
   $('#status').textContent = `${loadedAt ? `Updated ${clock(loadedAt)}` : busy ? 'Loading' : 'Not updated yet'}${failed.size && !busy ? '. Some leagues did not load; retrying' : ''}${preview ? `. Preview of ${fmt(at, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`;
-  put('#lanes', lanes(evs)); put('#top', top(evs)); put('#list', sections(evs));
+  put('#hero', hero(evs)); put('#tabs', tabs(evs)); put('#guide', guide(evs)); put('#list', sections(evs));
+  $('#guide-wrap').hidden = !$('#guide')._html;
   document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', b.dataset.level === state.level));
   $('#live').setAttribute('aria-pressed', state.live);
-  const names = [...new Set(evs.flatMap(e => e.channels.filter(c => !c.local).map(c => c.name)))].sort((a, b) => a.localeCompare(b));
-  if (state.channel && !names.includes(state.channel)) names.unshift(state.channel);
-  put('#channel', `<option value="">Any channel</option>${names.map(n => `<option${n === state.channel ? ' selected' : ''}>${esc(n)}</option>`).join('')}`);
-  $('#channel').value = state.channel;
+  const sig = evs.length + '|' + evs.map(e => e.league).join().length + channelsReady;
+  if (sig !== optionsFor) {
+    optionsFor = sig;
+    const n = new Map();
+    for (const e of evs) for (const p of worldwide(e)) { n.set(p.name, (n.get(p.name) || 0) + 1); p.ch.forEach(c => n.set(c, (n.get(c) || 0) + 1)); }
+    $('#channels').innerHTML = [...n].sort((a, b) => b[1] - a[1]).map(([c]) => `<option value="${esc(c)}">`).join('');
+  }
+  renderDetail();
 }
 
 /* ---------- events ---------- */
-const save = () => { const { q, ...p } = state; store.set('prefs', p); render(); };
+const save = () => { const { q, channel, ...p } = state; store.set('prefs', p); render(); };
+function open(id) { openId = id; chanQ = ''; $('#g-q').value = state.channel && (chanQ = state.channel) ? chanQ : ''; renderDetail(); dlg.showModal(); dlg.scrollTop = 0; }
+dlg.addEventListener('close', () => { openId = null; });
+dlg.addEventListener('click', ev => { if (ev.target === dlg) dlg.close(); });
 document.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
-  if (b.dataset.level) state.level = b.dataset.level;
-  else if (b.dataset.sport) state.sport = state.sport === b.dataset.sport ? '' : b.dataset.sport;
+  const d = b.dataset;
+  if (d.open) return open(d.open);
+  if (d.pin) state.pins = state.pins.includes(d.pin) ? state.pins.filter(c => c !== d.pin) : [d.pin, ...state.pins];
+  else if (d.all) { toggled.set(d.all + '+', true); return render(); }
+  else if (d.level) state.level = d.level;
+  else if (d.sport != null) state.sport = state.sport === d.sport ? '' : d.sport;
   else if (b.id === 'live') state.live = !state.live;
-  else if (b.dataset.act === 'clear') { Object.assign(state, { level: 'all', sport: '', live: false, q: '', channel: '' }); $('#q').value = ''; }
-  else if (b.id === 'theme') { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store.set('theme', t); return; }
+  else if (d.act === 'clear') { Object.assign(state, { level: 'all', sport: '', live: false, q: '', channel: '' }); $('#q').value = $('#channel').value = ''; }
+  else if (d.scroll) return $('#guide').scrollBy({ left: d.scroll * $('#guide').clientWidth * 0.7, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  else if (b.id === 'g-close') return dlg.close();
+  else if (b.id === 'theme') { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; store.set('theme', t); return; }
   else return;
   save();
 });
 document.addEventListener('click', ev => { // record only toggles the visitor makes
-  const s = ev.target.closest('summary'); if (s) toggled.set(s.parentElement.dataset.key, !s.parentElement.open);
+  const s = ev.target.closest('summary'), k = s?.parentElement.dataset.key; if (!k) return;
+  ev.preventDefault(); toggled.set(k, !s.parentElement.open); render();
 });
-document.addEventListener('error', ev => { if (ev.target.tagName === 'IMG') ev.target.classList.add('broken'); }, true);
+document.addEventListener('error', ev => { if (ev.target.tagName === 'IMG') ev.target.closest('.crest')?.classList.add('none'); }, true);
 $('#q').addEventListener('input', ev => { state.q = ev.target.value.trim(); render(); });
-$('#channel').addEventListener('change', ev => { state.channel = ev.target.value; save(); });
+$('#channel').addEventListener('input', ev => { state.channel = ev.target.value.trim(); render(); });
+$('#g-q').addEventListener('input', ev => { chanQ = ev.target.value.trim(); renderDetail(); });
 $('#tz').addEventListener('change', ev => { state.tz = safeTz(ev.target.value); save(); });
 
 const zones = [...new Set([LOCAL, state.tz, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') || [])])];
 $('#tz').innerHTML = zones.map(z => `<option value="${esc(z)}"${z === state.tz ? ' selected' : ''}>${esc(z.replaceAll('_', ' '))}${z === LOCAL ? ' (yours)' : ''}</option>`).join('');
 
-const cache = !preview && store.get('cache', null);
+const cache = !preview && store.get('cache2', null);
 if (cache?.b) { cache.b.forEach(([k, v, t]) => { buckets.set(k, v); if (t) fetched.set(k, t); }); loadedAt = cache.t; }
 render();
+loadChannels().then(d => { channelsReady = d || 'none'; render(); });
 let lastFull = Date.now(), running = refresh(true);
 const tick = () => {
   if (document.hidden) return;

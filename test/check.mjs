@@ -1,5 +1,6 @@
 // Run: node test/check.mjs   (fetches today's real feeds, then checks the rules)
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { SOURCES, daysOf, load, parse, inWindow, DAY } from '../js/sources.js';
 import { rate, WORTH, MUST } from '../js/rating.js';
 const side = (name, o = {}) => ({ name, record: null, rank: null, score: null, ...o });
@@ -14,6 +15,16 @@ assert(r({ sport: 'football', leagueKey: 'nfl', league: 'NFL', spread: 1, sides:
 const now = Date.now();
 assert(!inWindow({ state: 'pre', start: now + DAY + 6e4 }, now)); assert(!inWindow({ state: 'post', start: now }, now)); assert(!inWindow({ off: true, state: 'pre', start: now + 1 }, now));
 assert.deepEqual(parse({}, SOURCES[0]), []);
+// Worldwide channels
+const data = JSON.parse(readFileSync(new URL('../data/channels.json', import.meta.url)));
+globalThis.realFetch = fetch; globalThis.fetch = async () => ({ ok: true, json: async () => data });
+const { loadChannels, worldwide, find } = await import('../js/channels.js'); await loadChannels(); globalThis.fetch = globalThis.realFetch;
+const chans = o => worldwide(ev({ channels: [], ...o }));
+const epl = chans({}); assert(epl.length > 80); assert(find(epl, 'sky sports').some(p => p.code === 'GB')); assert(find(epl, 'bein').some(p => p.code === 'MENA'));
+assert(chans({ league: 'UEFA Champions League' }).length > 60); assert(chans({ sport: 'f1', league: 'Abu Dhabi Grand Prix' }).length > 50);
+assert.equal(chans({ league: "Women's FA Cup" }).length, 0); // never borrows the men's list
+assert.equal(chans({ channels: [{ name: 'Peacock' }] })[0].exact, true);
+for (const [k, r] of Object.entries(data.rights)) for (const [c, ch] of Object.entries(r)) { assert(data.names[c], c); assert(ch.length && ch.every(x => x.length > 1 && !/[\[\]{}|<>]/.test(x)), `${k} ${c} ${ch}`); }
 let bad = 0;
 await Promise.all(SOURCES.map(async s => { for (const d of daysOf(s, now)) try {
   const evs = await load(s, d); for (const e of evs) assert(e.id && e.title && Number.isFinite(e.start) && e.rating >= 0 && e.rating <= 100, e.id);
