@@ -24,7 +24,7 @@
   <div class="filters" role="group" aria-label="Filters">
     <div class="seg"><button data-level="all">Everything</button><button data-level="worth">Worth watching</button><button data-level="must">Must-see</button></div>
     <button id="live" type="button"><span class="dot"></span>Live now</button>
-    <input id="channel" type="search" list="channels" placeholder="Channel or country" aria-label="Filter by channel or country">
+    <input id="channel" type="search" list="channels" placeholder="Channel, country or language" aria-label="Filter by channel, country or language">
     <datalist id="channels"></datalist>
     <input id="q" type="search" placeholder="Team, league or fighter" aria-label="Search games">
   </div>
@@ -38,13 +38,12 @@
 <footer class="wrap">
   <p id="status"></p>
   <p>Schedules, scores, odds and US channels come from ESPN's public feed, and live games refresh every minute. EuroLeague and TheSportsDB supply EuroLeague and international volleyball fixtures, without live scores.</p>
-  <p>Channels in other countries show who holds the rights to each competition, from <a href="https://en.wikipedia.org/wiki/List_of_Premier_League_overseas_broadcasters">Wikipedia's broadcaster lists</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>) and refreshed weekly. A single game may be on only some of them.</p>
+  <p>TV channels come from public TV guides collected by <a href="https://github.com/worldwide-tv-logos/epg">worldwide-tv-logos</a>, matched to each game several times a day. Languages are the channel's usual one. Where no guide covers a country, dashed channels show who holds the rights to the competition, from <a href="https://en.wikipedia.org/wiki/List_of_Premier_League_overseas_broadcasters">Wikipedia's broadcaster lists</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>).</p>
 </footer>
 <dialog id="game" aria-label="Game details">
   <button id="g-close" type="button" aria-label="Close">&times;</button>
   <div id="g-head"></div>
   <div class="g-tools"><h3 id="g-count"></h3><input id="g-q" type="search" placeholder="Find a country or channel" aria-label="Find a country or channel"></div>
-  <p id="g-note" class="note">These broadcasters hold the rights to this competition, so check their schedule for this exact game. Star a country to show its channels on every game.</p>
   <div id="g-chans"></div>
   <p class="links"><a id="g-find" target="_blank" rel="noopener">Search where to watch</a><a id="g-espn" target="_blank" rel="noopener">Match page on ESPN</a></p>
 </dialog>

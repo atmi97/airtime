@@ -1,10 +1,13 @@
-// Worldwide channels: rights holders per competition, plus the channels ESPN
-// lists for the specific game in the US.
-let db = { rights: {}, names: {}, updated: '' };
+// Channels for a game, best evidence first:
+// 1. TV guides that list this exact game (data/tv.json) and ESPN's US listing;
+// 2. broadcasters that hold the rights to the competition (data/channels.json).
+let db = { rights: {}, names: {}, updated: '' }, tv = { games: {}, updated: '' };
+const get = async (file, old) => { try { const r = await fetch(file, { cache: 'no-cache' }); return r.ok ? await r.json() : old; } catch { return old; } };
 export async function loadChannels() {
-  try { const r = await fetch('data/channels.json'); if (r.ok) db = await r.json(); } catch { /* US listings still work */ }
-  return db.updated;
+  [db, tv] = await Promise.all([get('data/channels.json', db), get('data/tv.json', tv)]);
+  return db.updated + tv.updated;
 }
+export const guidesAt = () => Date.parse(tv.updated) || 0;
 
 // Which list applies to which competition. First match wins.
 const RULES = {
@@ -22,20 +25,26 @@ const DIRECT = { nfl: 'nfl', nba: 'nba', wnba: 'wnba', nbl: 'nbl', euroleague: '
 const keyFor = e => (e.sport === 'f1' ? 'f1' : RULES[e.sport] ? RULES[e.sport].find(r => r[0].test(e.league))?.[1] : DIRECT[e.leagueKey]) || null;
 
 export const flag = c => (c.length === 2 ? String.fromCodePoint(...[...c].map(x => 127397 + x.charCodeAt(0))) : '🌐');
-export const placeName = c => db.names[c] || (c === 'US' ? 'United States' : c);
-
-const memo = new WeakMap();
-// [{ code, name, ch: [names], exact }] with game-specific listings first.
-export function worldwide(e) {
-  const hit = memo.get(e.channels); if (hit?.db === db && hit.league === e.league) return hit.list;
-  const list = [];
-  const us = e.channels.filter(c => !c.local).concat(e.channels.filter(c => c.local)).map(c => c.name);
-  if (us.length) list.push({ code: 'US', name: 'United States', ch: us, exact: true });
-  for (const [code, ch] of Object.entries(db.rights[keyFor(e)] || {})) if (code !== 'US' || !us.length) list.push({ code, name: placeName(code), ch, exact: false });
-  memo.set(e.channels, { db, league: e.league, list });
-  return list;
-}
+const EXTRA = { US: 'United States', MENA: 'Middle East & North Africa' };
+export const placeName = c => db.names[c] || EXTRA[c] || c;
 
 const fold = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
-export const find = (list, q) => { const f = fold(q); return list.filter(p => fold(p.name).includes(f) || p.ch.some(c => fold(c).includes(f))); };
-export const says = (name, q) => fold(name).includes(fold(q));
+const same = s => fold(s).replace(/\b(network|net|usa|tv|hd)\b|[^a-z0-9+]/g, '');
+const memo = new WeakMap();
+// [{ code, name, ch: [{ name, lang }], exact }]: exact entries list this very game.
+export function worldwide(e) {
+  const hit = memo.get(e.channels); if (hit?.db === db && hit.tv === tv && hit.league === e.league) return hit.list;
+  const by = new Map(), add = (code, name, lang) => {
+    if (!by.has(code)) by.set(code, { code, name: placeName(code), ch: [], exact: true });
+    const p = by.get(code); if (!p.ch.some(c => same(c.name) === same(name))) p.ch.push({ name, lang });
+  };
+  for (const c of [...e.channels].sort((a, b) => a.local - b.local)) add('US', c.name, /deportes|universo|telemundo|tudn|univision|unim/i.test(c.name) ? 'Spanish' : 'English');
+  for (const [code, name, lang] of tv.games[e.id] || []) add(code, name, lang);
+  const list = [...by.values()];
+  for (const [code, ch] of Object.entries(db.rights[keyFor(e)] || {})) if (!by.has(code)) list.push({ code, name: placeName(code), ch: ch.map(name => ({ name, lang: '' })), exact: false });
+  memo.set(e.channels, { db, tv, league: e.league, list });
+  return list;
+}
+export const brand = n => fold(n).split(/[ \d]/)[0];
+export const says = (c, q) => fold(c.name).includes(fold(q)) || (c.lang && fold(c.lang) === fold(q));
+export const find = (list, q) => list.filter(p => fold(p.name).includes(fold(q)) || p.ch.some(c => says(c, q)));

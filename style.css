@@ -109,3 +109,10 @@ footer{padding-block:44px;font-size:14px;color:var(--mute)}footer p{max-width:85
 .feature.small{padding-inline:14px;padding-top:58px;min-height:240px}.feature.small .crest.lg{width:58px;height:58px}.feature.small .score{font-size:44px}.places li{grid-template-columns:30px 24px 1fr}.pc{grid-column:3}.facts,.fights,.g-tools,.links{padding-inline:16px}#g-chans,.note{padding-inline:16px}}
 @media(prefers-reduced-motion:no-preference){.when .dot,.bw .dot,#tabs .dot{animation:p 1.8s ease-in-out infinite}@keyframes p{50%{opacity:.35}}}
 .cc{font-weight:500;opacity:.85}
+.ch.maybe{border-style:dashed;background:none;font-weight:500}.feature .ch.maybe{background:#0003}
+.langs{display:flex;flex-wrap:wrap;gap:6px;padding:6px 0 4px}.langs button{border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-weight:600;color:var(--mute)}.langs [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.pc i{font-style:normal;color:var(--mute);font-size:13px}.pc .hit i{color:inherit}#g-chans .note{padding:0 0 8px}
+.rights li{display:grid;grid-template-columns:minmax(120px,190px) 1fr;gap:12px;padding:8px 0;border-top:1px solid var(--line)}.rights li>span{color:var(--mute)}.rights .hit{color:var(--gold)}.nb{white-space:nowrap}
+.g-tools h3{font-size:18px;max-width:52ch}
+@media(max-width:640px){.rights li{grid-template-columns:1fr;gap:2px}}
+.feature .when small{color:#ffffffd9}

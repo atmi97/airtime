@@ -17,7 +17,7 @@ assert(!inWindow({ state: 'pre', start: now + DAY + 6e4 }, now)); assert(!inWind
 assert.deepEqual(parse({}, SOURCES[0]), []);
 // Worldwide channels
 const data = JSON.parse(readFileSync(new URL('../data/channels.json', import.meta.url)));
-globalThis.realFetch = fetch; globalThis.fetch = async () => ({ ok: true, json: async () => data });
+globalThis.realFetch = fetch; globalThis.fetch = async f => ({ ok: true, json: async () => (/tv/.test(f) ? { updated: 'x', games: { g1: [['MENA', 'beIN Sports 1', 'Arabic'], ['FR', 'Canal+ Foot', 'French'], ['US', 'USA Network', 'English']] } } : data) });
 const { loadChannels, worldwide, find } = await import('../js/channels.js'); await loadChannels(); globalThis.fetch = globalThis.realFetch;
 const chans = o => worldwide(ev({ channels: [], ...o }));
 const epl = chans({}); assert(epl.length > 80); assert(find(epl, 'sky sports').some(p => p.code === 'GB')); assert(find(epl, 'bein').some(p => p.code === 'MENA'));
@@ -25,6 +25,11 @@ assert(chans({ league: 'UEFA Champions League' }).length > 60); assert(chans({ s
 assert.equal(chans({ league: "Women's FA Cup" }).length, 0); // never borrows the men's list
 assert.equal(chans({ channels: [{ name: 'Peacock' }] })[0].exact, true);
 for (const [k, r] of Object.entries(data.rights)) for (const [c, ch] of Object.entries(r)) { assert(data.names[c], c); assert(ch.length && ch.every(x => x.length > 1 && !/[\[\]{}|<>]/.test(x)), `${k} ${c} ${ch}`); }
+const g1 = chans({ id: 'g1', channels: [{ name: 'USA Net', local: false }] });
+assert.deepEqual(g1.find(p => p.code === 'FR').ch, [{ name: 'Canal+ Foot', lang: 'French' }]); assert(g1.find(p => p.code === 'FR').exact); // a guide listing replaces the rights holder
+assert.equal(g1.find(p => p.code === 'US').ch.length, 1); assert.equal(find(g1, 'arabic').length, 1);
+const tv = JSON.parse(readFileSync(new URL('../data/tv.json', import.meta.url)));
+for (const [id, l] of Object.entries(tv.games)) for (const x of l) assert(x.length === 3 && /^[A-Z]{2,5}$/.test(x[0]) && x[1].length > 1, id);
 let bad = 0;
 await Promise.all(SOURCES.map(async s => { for (const d of daysOf(s, now)) try {
   const evs = await load(s, d); for (const e of evs) assert(e.id && e.title && Number.isFinite(e.start) && e.rating >= 0 && e.rating <= 100, e.id);

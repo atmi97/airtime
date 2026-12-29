@@ -1,6 +1,6 @@
 import { SPORTS, SOURCES, DAY, daysOf, load, inWindow, current } from './sources.js';
 import { WORTH, MUST } from './rating.js';
-import { loadChannels, worldwide, find, says, flag } from './channels.js';
+import { loadChannels, worldwide, find, says, flag, brand, guidesAt } from './channels.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,13 +83,13 @@ const matches = (e, skipSport) =>
 /* ---------- view ---------- */
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const ICON = {
-  soccer: '<circle cx="12" cy="12" r="9"/><path d="m12 7.5 4.3 3.1-1.6 5H9.300l-1.6-5zM12 3v4.500M20.6 9.500l-4.3 1.100M17.5 19l-2.8-3.400M6.5 19l2.8-3.400M3.4 9.500l4.3 1.1"/>',
-  football: '<path d="M4 20C2.5 11 11 2.5 20 4c1.5 9-7 17.5-16 16zM8.5 15.500l7-7M10 11l3 3M12.5 8.500l3 3"/>',
-  basketball: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.600c3.6 3.6 3.6 9.2 0 12.800M18.4 5.600c-3.6 3.6-3.6 9.2 0 12.8"/>',
-  volleyball: '<circle cx="12" cy="12" r="9"/><path d="M12 12c0-4 1.5-7 4.5-7.800M12 12c3.5 2 6.8 2 9 .200M12 12c-3.5 2-5.3 4.8-4.7 7.900M8.5 3.700c-1 3.8 0 6.3 3.5 8.300M20 16.500c-3.3 1.3-6 .200-8-4.500M3 12.500c2.7 2.8 5.5 2.5 9-.500"/>',
+  soccer: '<circle cx="12" cy="12" r="9"/><path d="m12 7.5 4.3 3.1-1.6 5H9.300l-1.6-5zM12 3v4.500M20.6 9.500l-4.3 1.1M17.5 19l-2.8-3.400M6.5 19l2.8-3.400M3.4 9.500l4.3 1.1"/>',
+  football: '<path d="M4 20C2.5 11 11 2.5 20 4c1.5 9-7 17.5-16 16zM8.5 15.5l7-7M10 11l3 3M12.5 8.500l3 3"/>',
+  basketball: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.600c3.6 3.6 3.6 9.2 0 12.8M18.4 5.600c-3.6 3.6-3.6 9.2 0 12.8"/>',
+  volleyball: '<circle cx="12" cy="12" r="9"/><path d="M12 12c0-4 1.5-7 4.5-7.800M12 12c3.5 2 6.8 2 9 .200M12 12c-3.5 2-5.3 4.8-4.7 7.9M8.5 3.700c-1 3.8 0 6.3 3.5 8.300M20 16.500c-3.3 1.3-6 .200-8-4.500M3 12.500c2.7 2.8 5.5 2.5 9-.500"/>',
   tennis: '<circle cx="12" cy="12" r="9"/><path d="M5.5 5.800c4 3.4 4 9 0 12.400M18.5 5.800c-4 3.4-4 9 0 12.4"/>',
   f1: '<path d="M5 21V4M5 5h14v9H5M9.7 5v9M14.3 5v9M5 9.500h14"/>',
-  ufc: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM8.5 9.5 12 13l3.5-3.500M12 13v3.5"/>',
+  ufc: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8zM8.5 9.5 12 13l3.5-3.5M12 13v3.5"/>',
 };
 const icon = id => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>`;
 
@@ -129,31 +129,43 @@ function odds(e, labels) {
   return `<div class="odds" role="img" aria-label="Chance to win from betting odds: ${esc(x.short)} ${a}%${d ? `, draw ${d}%` : ''}, ${esc(y.short)} ${b}%"><div><i style="width:${a}%"></i>${d ? `<i class="d" style="width:${d}%"></i>` : ''}<i style="width:${b}%"></i></div>${labels ? `<p><span>${a}%</span><span>${d ? `Draw ${d}%` : 'Chance to win'}</span><span>${b}%</span></p>` : ''}</div>`;
 }
 
-/* The channels worth showing on a card: the game's own listing, then pinned countries. */
+/* A card shows a few channels: this game's TV listings first, starred countries
+   first, and never the same broadcaster twice. */
 function shortlist(e, n) {
-  const all = worldwide(e), hit = state.channel ? find(all, state.channel) : [];
-  const rank = p => (hit.includes(p) ? -2 : p.exact ? -1 : state.pins.includes(p.code) ? state.pins.indexOf(p.code) : 50 + (p.code === 'WORLD' ? -20 : 0));
-  return { all, top: [...all].sort((a, b) => rank(a) - rank(b)).slice(0, n) };
+  const all = worldwide(e), q = state.channel, hit = q ? find(all, q) : [];
+  const rank = p => (hit.includes(p) ? -500 : 0) + (p.exact ? 0 : 200) + (state.pins.includes(p.code) ? state.pins.indexOf(p.code) : p.code === 'US' ? 40 : 90);
+  const top = [], brands = new Set();
+  for (const p of [...all].sort((a, b) => rank(a) - rank(b))) {
+    if (top.length === n) break;
+    const c = (q && p.ch.find(x => says(x, q))) || p.ch.find(x => !brands.has(brand(x.name)));
+    if (!c || (brands.has(brand(c.name)) && !hit.includes(p))) continue;
+    brands.add(brand(c.name)); top.push({ p, c });
+  }
+  return { all, top };
 }
-const chip = p => { const own = state.channel && p.ch.find(c => says(c, state.channel)); return `<span class="ch" title="${esc(`${p.name}: ${p.ch.join(', ')}`)}"><span class="cc" aria-hidden="true">${p.code.length > 2 && p.code !== 'WORLD' ? p.code : flag(p.code)}</span><span class="sr">${esc(p.name)}: </span>${esc(own || p.ch[0])}</span>`; };
+const place = p => (p.code.length > 2 && p.code !== 'WORLD' ? p.code : flag(p.code));
+const chip = ({ p, c }) => `<span class="ch${p.exact ? '' : ' maybe'}" title="${esc(`${p.name}: ${p.ch.map(x => x.name).join(', ')}${p.exact ? '' : ' (holds the rights)'}`)}"><span class="cc" aria-hidden="true">${esc(place(p))}</span><span class="sr">${esc(p.name)}: </span>${esc(c.name)}</span>`;
 function chans(e, n, where) {
-  const { all, top } = shortlist(e, n), rest = all.length - top.length;
-  return `<div class="chans">${top.map(chip).join('') || '<span class="nochan">No channels listed</span>'}<button class="more" data-open="${esc(e.id)}" data-focus="${where}-${esc(e.id)}" aria-label="All channels and details for ${esc(e.title)}">${rest > 0 ? `+${rest} ${all.length > 20 ? 'countries' : 'more'}` : 'Details'}</button></div>`;
+  const { all, top } = shortlist(e, n), listed = all.filter(p => p.exact).reduce((s, p) => s + p.ch.length, 0), more = all.length > top.length || listed > top.length;
+  return `<div class="chans">${top.map(chip).join('') || '<span class="nochan">No channels listed</span>'}<button class="more" data-open="${esc(e.id)}" data-focus="${where}-${esc(e.id)}" aria-label="All channels and details for ${esc(e.title)}">${more ? 'All channels' : 'Details'}</button></div>`;
 }
-const chanCount = e => new Set(worldwide(e).flatMap(p => p.ch)).size;
+const reach = e => {
+  const on = worldwide(e).filter(p => p.exact), ch = on.flatMap(p => p.ch), langs = new Set(ch.map(c => c.lang).filter(Boolean)).size;
+  return on.length < 2 ? '' : `On ${plural(ch.length, 'TV channel')} in ${on.length} countries and regions, in ${plural(langs, 'language')}`;
+};
 
 function hero(evs) {
   const pool = evs.filter(e => matches(e)).sort((a, b) => b.rating + (b.state === 'in' ? 12 : 0) - a.rating - (a.state === 'in' ? 12 : 0) || a.start - b.start);
   const n = {}, best = [];
   for (const e of pool) { if (best.length === 5) break; if (state.sport || (n[e.sport] = (n[e.sport] || 0) + 1) <= 2) best.push(e); }
   if (!best.length || state.q) return '';
-  const e = best[0], S = e.sides, w = when(e), places = worldwide(e).length;
+  const e = best[0], S = e.sides, w = when(e);
   const middle = scored(e) ? `<p class="score"><b>${score(e, 0)}</b><i></i><b>${score(e, 1)}</b></p><p class="clock">${whenHtml(e)}</p>` : `<p class="kick">${esc(w.big)}</p><p class="clock">${esc(w.small)}</p>`;
   const feature = `<article class="feature${S ? '' : ' solo'}" style="${paint(e)}">
     <p class="tag">${icon(e.sport)}<span>${esc(e.league)}${e.note && e.note !== e.league ? `, ${esc(e.note)}` : ''}</span>${badge(e)}</p>
     ${S ? `<div class="versus"><div>${crest(S[0], 'xl')}<h2>${esc(S[0].short)}</h2>${form(S[0]) || `<small>${esc(S[0].record || '')}</small>`}</div><div class="mid">${middle}</div><div>${crest(S[1], 'xl')}<h2>${esc(S[1].short)}</h2>${form(S[1]) || `<small>${esc(S[1].record || '')}</small>`}</div></div>` : `<div class="versus one"><h2>${esc(e.title)}</h2>${middle}</div>`}
     ${odds(e, true)}
-    <div class="foot"><p>${esc([e.why.join(', '), e.venue].filter(Boolean).join('. '))}</p>${chans(e, 6, 'hero')}${places > 1 ? `<p class="reach">${plural(chanCount(e), 'channel')} across ${places + ' countries and regions'}</p>` : ''}</div>
+    <div class="foot"><p>${esc([e.why.join(', '), e.venue].filter(Boolean).join('. '))}</p>${chans(e, 6, 'hero')}${reach(e) ? `<p class="reach">${reach(e)}</p>` : ''}</div>
   </article>`;
   const side = best.slice(1).map(x => `<button class="next" style="${paint(x)}" data-open="${esc(x.id)}" data-focus="next-${esc(x.id)}">
     <span class="next-top">${whenHtml(x)}<span>${esc(x.league)}</span></span>
@@ -203,7 +215,7 @@ function card(e) {
     ${odds(e, true)}
     ${e.goals?.length ? `<p class="goals">${e.goals.slice(-4).map(g => `${esc(g.who)} ${esc(g.at)}${g.kind ? ` (${g.kind})` : ''}`).join(', ')}</p>` : ''}
     <p class="meta">${esc([e.why.length && e.rating >= WORTH ? e.why.join(', ') : '', e.note && !e.why.some(w => w.toLowerCase() === e.note.toLowerCase()) ? e.note : '', e.venue].filter(Boolean).join('. '))}</p>
-    ${chans(e, 3, 'card')}</li>`;
+    ${chans(e, 4, 'card')}</li>`;
 }
 
 const FIRST = 9;
@@ -234,7 +246,7 @@ function sections(evs) {
 }
 
 /* Details: everything about one game, with every country's channels. */
-let openId = null, chanQ = '';
+let openId = null, chanQ = '', lang = '';
 const dlg = $('#game');
 function detailHead(e) {
   const S = e.sides, w = when(e);
@@ -243,22 +255,27 @@ function detailHead(e) {
     <dl class="facts">${[['Starts', e.tba ? 'Time to be announced' : fmt(e.start, { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })], ['Where', e.venue], ['Main card', e.mainCard && e.mainCard !== e.start ? clock(e.mainCard) : ''], ['Records', S && S.every(s => s.record) ? `${S[0].short} ${S[0].record}, ${S[1].short} ${S[1].record}` : ''], ['Possession', S && S.every(s => s.poss != null) ? `${S[0].short} ${Math.round(S[0].poss)}%, ${S[1].short} ${Math.round(S[1].poss)}%` : ''], ['Goals', (e.goals || []).map(g => `${g.who} ${g.at}${g.kind ? ` (${g.kind})` : ''}`).join(', ')], ['Why watch', e.rating >= WORTH ? e.why.join(', ') : '']].filter(x => x[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
     ${e.fights ? `<details class="fights" data-key="${esc(e.id)}"${toggled.get(e.id) ? ' open' : ''}><summary>All ${e.fights.length} fights</summary><ol>${e.fights.map(f => `<li><time>${esc(clock(f.at))}</time><span>${esc(f.names)}</span><small>${esc(f.weight)}</small></li>`).join('')}</ol></details>` : ''}`;
 }
+const pin = p => `<button class="pin" data-pin="${p.code}" data-focus="pin-${p.code}" aria-pressed="${state.pins.includes(p.code)}" aria-label="Show ${esc(p.name)} first on every game" title="Show first on every game"><svg viewBox="0 0 24 24"><path d="m12 3.5 2.7 5.5 6 .9-4.4 4.2 1.1 6-5.4-2.8-5.4 2.8 1.1-6L3.3 9.9l6-.9z"/></svg></button>`;
 function detailChannels(e) {
-  const all = worldwide(e), list = chanQ ? find(all, chanQ) : all;
-  const pinned = p => state.pins.includes(p.code);
-  const rows = l => `<ul class="places">${l.map(p => `<li><button class="pin" data-pin="${p.code}" data-focus="pin-${p.code}" aria-pressed="${pinned(p)}" aria-label="Show ${esc(p.name)} channels on every game" title="Show on every game"><svg viewBox="0 0 24 24"><path d="m12 3.5 2.7 5.5 6 .900-4.4 4.2 1.1 6-5.4-2.8-5.4 2.8 1.1-6L3.3 9.900l6-.900z"/></svg></button><span class="flag" aria-hidden="true">${flag(p.code)}</span><span class="pn">${esc(p.name)}${p.exact ? '<small>Listed for this game</small>' : ''}</span><span class="pc">${p.ch.map(c => `<span class="${chanQ && says(c, chanQ) ? 'hit' : ''}">${esc(c)}</span>`).join('')}</span></li>`).join('')}</ul>`;
-  const first = list.filter(p => p.exact || pinned(p)), rest = list.filter(p => !first.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
-  if (!all.length) return '<p class="empty">No channel lists cover this competition yet. Try the search link below.</p>';
-  if (!list.length) return `<p class="empty">No country or channel here matches “${esc(chanQ)}”.</p>`;
-  return (first.length ? `<h4>${first.every(p => p.exact && !pinned(p)) ? 'This game' : 'Your countries'}</h4>${rows(first)}` : '') + (rest.length ? `<h4>Everywhere else</h4>${rows(rest)}` : '');
+  const every = worldwide(e), all = chanQ ? find(every, chanQ) : every;
+  const order = p => (state.pins.includes(p.code) ? state.pins.indexOf(p.code) : 999);
+  const on = all.filter(p => p.exact && (!lang || p.ch.some(c => c.lang === lang))).sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+  const langs = [...new Set(every.filter(p => p.exact).flatMap(p => p.ch.map(c => c.lang)).filter(Boolean))].sort();
+  const tabs = langs.length > 1 ? `<div class="langs" role="group" aria-label="Commentary language">${['', ...langs].map(l => `<button data-lang="${l}" data-focus="lang-${l}" aria-pressed="${l === lang}">${l || 'All languages'}</button>`).join('')}</div>` : '';
+  const rows = on.map(p => `<li>${pin(p)}<span class="flag" aria-hidden="true">${flag(p.code)}</span><span class="pn">${esc(p.name)}</span><span class="pc">${p.ch.filter(c => !lang || c.lang === lang).map(c => `<span class="${chanQ && says(c, chanQ) ? 'hit' : ''}">${esc(c.name)}${c.lang ? ` <i>${esc(c.lang)}</i>` : ''}</span>`).join('')}</span></li>`).join('');
+  // Rights holders are grouped by broadcaster, so each one appears once.
+  const groups = new Map();
+  if (!lang) for (const p of all.filter(p => !p.exact)) for (const c of p.ch) if (!chanQ || says(c, chanQ) || !p.ch.some(x => says(x, chanQ))) { if (!groups.has(c.name)) groups.set(c.name, []); groups.get(c.name).push(p); }
+  const rights = [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0])).map(([name, ps]) => `<li><b class="${chanQ && says({ name }, chanQ) ? 'hit' : ''}">${esc(name)}</b><span>${ps.sort((a, b) => a.name.localeCompare(b.name)).map(p => `<span class="nb"><span aria-hidden="true">${flag(p.code)}</span> ${esc(p.name)}</span>`).join(', ')}</span></li>`).join('');
+  if (!every.length) return '<p class="empty">No TV guide lists this game yet. Try the search link below.</p>';
+  if (!rows && !rights) return `${tabs}<p class="empty">No country or channel here matches${chanQ ? ` “${esc(chanQ)}”` : ''}.</p>`;
+  return `${tabs}${rows ? `<h4>TV channels listing this game</h4><ul class="places">${rows}</ul>` : ''}${rights ? `<h4>Other countries</h4><p class="note">These broadcasters hold the rights to this competition there. We have no TV guide confirming this game, so check their schedule.</p><ul class="rights">${rights}</ul>` : ''}`;
 }
 function renderDetail() {
   if (!openId) return;
   const e = all().find(x => x.id === openId); if (!e) return;
   put('#g-head', detailHead(e)); put('#g-chans', detailChannels(e));
-  const n = worldwide(e).length;
-  $('#g-count').textContent = n > 1 ? `${plural(chanCount(e), 'channel')} in ${n} countries and regions` : 'Channels';
-  $('#g-note').hidden = !worldwide(e).some(p => !p.exact);
+  $('#g-count').textContent = reach(e) || 'Channels';
   $('#g-find').href = `https://www.google.com/search?q=${encodeURIComponent(`where to watch ${e.sport === 'f1' ? `${e.league} ${e.title}` : e.title} tv channel`)}`;
   $('#g-espn').hidden = !e.link; if (e.link) $('#g-espn').href = e.link;
 }
@@ -277,7 +294,7 @@ function render() {
   const live = evs.filter(e => e.state === 'in').length;
   $('#today').textContent = fmt(now(), { weekday: 'long', month: 'long', day: 'numeric' });
   $('#sum').textContent = evs.length ? `${plural(evs.length, 'game')} in the next 24 hours, ${live ? `${live} live now` : 'none live right now'}` : busy ? 'Loading the schedule' : 'No games found';
-  $('#status').textContent = `${loadedAt ? `Updated ${clock(loadedAt)}` : busy ? 'Loading' : 'Not updated yet'}${failed.size && !busy ? '. Some leagues did not load; retrying' : ''}${preview ? `. Preview of ${fmt(at, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`;
+  $('#status').textContent = `${loadedAt ? `Updated ${clock(loadedAt)}` : busy ? 'Loading' : 'Not updated yet'}${failed.size && !busy ? '. Some leagues did not load; retrying' : ''}${guidesAt() ? `. TV guides read ${fmt(guidesAt(), { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}${preview ? `. Preview of ${fmt(at, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}`;
   put('#hero', hero(evs)); put('#tabs', tabs(evs)); put('#guide', guide(evs)); put('#list', sections(evs));
   $('#guide-wrap').hidden = !$('#guide')._html;
   document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', b.dataset.level === state.level));
@@ -286,7 +303,7 @@ function render() {
   if (sig !== optionsFor) {
     optionsFor = sig;
     const n = new Map();
-    for (const e of evs) for (const p of worldwide(e)) { n.set(p.name, (n.get(p.name) || 0) + 1); p.ch.forEach(c => n.set(c, (n.get(c) || 0) + 1)); }
+    for (const e of evs) for (const p of worldwide(e)) { n.set(p.name, (n.get(p.name) || 0) + 1); p.ch.forEach(c => { n.set(c.name, (n.get(c.name) || 0) + 1); if (c.lang) n.set(c.lang, (n.get(c.lang) || 0) + 1); }); }
     $('#channels').innerHTML = [...n].sort((a, b) => b[1] - a[1]).map(([c]) => `<option value="${esc(c)}">`).join('');
   }
   renderDetail();
@@ -294,13 +311,14 @@ function render() {
 
 /* ---------- events ---------- */
 const save = () => { const { q, channel, ...p } = state; store.set('prefs', p); render(); };
-function open(id) { openId = id; chanQ = ''; $('#g-q').value = state.channel && (chanQ = state.channel) ? chanQ : ''; renderDetail(); dlg.showModal(); dlg.scrollTop = 0; }
+function open(id) { openId = id; chanQ = lang = ''; $('#g-q').value = state.channel && (chanQ = state.channel) ? chanQ : ''; renderDetail(); dlg.showModal(); dlg.scrollTop = 0; }
 dlg.addEventListener('close', () => { openId = null; });
 dlg.addEventListener('click', ev => { if (ev.target === dlg) dlg.close(); });
 document.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
   const d = b.dataset;
   if (d.open) return open(d.open);
+  if (d.lang != null) { lang = d.lang; return renderDetail(); }
   if (d.pin) state.pins = state.pins.includes(d.pin) ? state.pins.filter(c => c !== d.pin) : [d.pin, ...state.pins];
   else if (d.all) { toggled.set(d.all + '+', true); return render(); }
   else if (d.level) state.level = d.level;
@@ -329,7 +347,8 @@ $('#tz').innerHTML = zones.map(z => `<option value="${esc(z)}"${z === state.tz ?
 const cache = !preview && store.get('cache2', null);
 if (cache?.b) { cache.b.forEach(([k, v, t]) => { buckets.set(k, v); if (t) fetched.set(k, t); }); loadedAt = cache.t; }
 render();
-loadChannels().then(d => { channelsReady = d || 'none'; render(); });
+const channels = () => loadChannels().then(d => { channelsReady = d || 'none'; render(); });
+channels(); setInterval(channels, 18e5);
 let lastFull = Date.now(), running = refresh(true);
 const tick = () => {
   if (document.hidden) return;

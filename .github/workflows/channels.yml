@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency: channel-data
 jobs:
   refresh:
     runs-on: ubuntu-latest
@@ -20,4 +21,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Refresh worldwide channel lists"
+          git pull --rebase
           git push
